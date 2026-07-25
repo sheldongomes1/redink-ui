@@ -10,6 +10,7 @@ import SectionChallenges from '../SectionChallenges';
 import FeedbackCard from '../FeedbackCard';
 import EvalRailCard from '../EvalRailCard';
 import ExplainModal from '../ExplainModal';
+import InvestigationGraph from '../InvestigationGraph';
 import ExplainEvalsModal from '../ExplainEvalsModal';
 import Link from 'next/link';
 import { useAuthGate } from '@/lib/useAuth';
@@ -835,6 +836,14 @@ function RightPanel({ row, detailLoading, evalChecks, calibration, trends, fetch
                 </>
               ) : (
                 <p style={{ fontSize: 13, color: '#9ca3af', fontStyle: 'italic' }}>Investigation Brief not available for this filing.</p>
+              )}
+
+              {/* Disambiguation graph (5a): the agentic evolution of the brief above —
+                  the "go check X" errand becomes competing hypotheses the user steers. */}
+              {(row.conviction_tier === 'ALERT' || row.conviction_tier === 'FLAG') && (
+                <div style={{ marginTop: 28, paddingTop: 20, borderTop: '1px solid #f0f0f2' }}>
+                  <InvestigationGraph ticker={row.ticker} quarter={row.calendar_quarter} />
+                </div>
               )}
             </div>
           </div>

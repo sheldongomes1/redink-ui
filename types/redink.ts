@@ -218,3 +218,118 @@ export interface ScoreExplanation {
   earnings_pillar:      EarningsPillar  | null;
   narrative_pillar:     NarrativePillar | null;
 }
+
+// ─── Investigation branch (from investigation_branches) ─────────────────────
+// One competing hypothesis for a flagged filing — the disambiguation-graph roots
+// pre-computed by the Agentic Investigator batch (scoring-pipeline Step 10).
+export interface InvestigationBranchRow {
+  ticker:           string;
+  report_date:      string;                   // "YYYY-MM-DD"
+  calendar_quarter: string;
+  conviction_tier:  string | null;
+  branch_id:        string;                   // "h1".."h4"
+  hypothesis:       string;                   // the one-line causal story
+  rationale:        string;                   // why it's plausible (steer with sight)
+  predicate:        string;                   // the question a deep-dive would test (the steering wire)
+  status:           string;                   // "proposed" until investigated (5b)
+  model:            string;
+  prompt_version:   string;
+}
+
+// ─── Live deep-dive (5b — POST /api/investigation/.../investigate) ──────────
+// Request body forwarded to the Python investigator service, and the DTO it
+// returns after running the audited loop on one branch. Evidence is the
+// GENERATOR-FACING view only — provenance receipts (query/retrieved_at/
+// accession) never leave the service (ADR-5).
+
+export interface InvestigateRequestBody {
+  ticker:            string;
+  report_date:       string;                  // "YYYY-MM-DD" (the flagged filing)
+  form?:             string;                  // defaults to "10-Q" service-side
+  calendar_quarter?: string;
+  branch_id:         string;
+  hypothesis:        string;
+  rationale?:        string;
+  predicate:         string;                  // the steering wire the loop investigates
+  flag_summary?:     string | null;           // service reconstructs from BQ when absent
+}
+
+export interface MetricEvidence {
+  kind:                    'metric';
+  feature:                 string;
+  status:                  'found' | 'feature_missing' | 'period_not_filed';
+  value:                   number | null;
+  resolved_report_date:    string;            // "YYYY-MM-DD" — which quarter it landed on
+  fiscal_periods_skipped?: number;            // present when the offset crossed a fiscal year-end
+}
+
+export interface NarrativeEvidence {
+  kind:    'narrative';
+  section: string;
+  status:  'found' | 'section_absent' | 'filing_not_found';
+  passage: string | null;
+}
+
+export type InvestigationEvidence = MetricEvidence | NarrativeEvidence;
+
+export interface InvestigationVerdict {
+  grounded:       boolean;
+  confirm:        'confirmed' | 'refuted' | 'indeterminate' | null;
+  open_questions: boolean | null;
+  reasoning:      string;
+  advisories?:    string[];                   // ADR-19: non-gating judge notes
+}
+
+// ADR-18: one verified probe reference the generator's submit_findings cited —
+// (source tool, ticker, requested anchor + offset, feature, value). Verified by
+// the judge's INTEGRITY head against the fetched evidence and the golden source.
+export interface KeyEvidenceRef {
+  source:        string;
+  ticker:        string;
+  report_date:   string;                      // the REQUESTED anchor (YYYY-MM-DD)
+  period_offset: number;
+  feature:       string;
+  value:         number | null;
+}
+
+export interface InvestigationResult {
+  ticker:          string;
+  report_date:     string;
+  branch_id:       string;
+  hypothesis:      string;
+  status:          'resolved' | 'inconclusive' | 'abandoned' | 'capped';
+  trusted:         boolean;                    // did the answer pass the grounding gate on a clean terminal?
+  // ADR-18 structured findings (VERIFIED fields — the verdict card renders these;
+  // optional so the UI stays compatible with a pre-ADR-18 service).
+  verdict_sentence?: string;
+  rationale?:        string;
+  key_evidence?:     KeyEvidenceRef[];
+  caveats?:          string[];
+  advisories?:       string[];                // ADR-19 judge notes (non-gating)
+  final_text:      string;                    // generator's last prose turn — audit attachment
+  verdict:         InvestigationVerdict | null;
+  tool_calls:      number;
+  iterations:      number;
+  evidence:        InvestigationEvidence[];
+  flag_summary:    string;
+  elapsed_seconds: number;
+}
+
+// ─── Live step stream (POST /api/investigation/.../investigate/stream) ──────
+// SSE `data:` frames emitted by the Python service while run_branch works, so
+// the ~150s deep-dive is legible instead of a blank spinner. Human-facing only:
+// tool-call summaries come from the model's own request inputs and statuses —
+// never tool payloads or provenance (same no-leak discipline as the DTO).
+// The final frame is {type:'result'} carrying the exact InvestigationResult the
+// non-streaming endpoint would have returned.
+
+export type InvestigationStreamEvent =
+  | { type: 'turn'; n: number }
+  | { type: 'tool'; name: string; summary: string }
+  | { type: 'tool_result'; name: string; status: string }
+  | { type: 'grounding'; status: 'checking'; facts: number }
+  | { type: 'grounding'; status: 'verified'; facts: number }
+  | { type: 'grounding'; status: 'failed'; reasons: string[] }
+  | { type: 'verdict'; status: string; trusted: boolean }   // terminal reason, e.g. "resolved"
+  | ({ type: 'result' } & InvestigationResult)
+  | { type: 'error'; detail: string };
